@@ -3,7 +3,7 @@ test_image := "dsa-sandbox-test"
 # Run the local tests and the Docker integration tests.
 test: test-local test-docker
 
-# Run tests that need no Docker or cgroup setup.
+# Run Go tests on the host.
 test-local:
     go test ./...
 

@@ -14,16 +14,17 @@ import (
 
 // Runner starts commands with cgroup v2 limits. Zero limits are disabled.
 type Runner struct {
-	// CgroupParent must be writable and have the requested controllers enabled
-	// for its children.
+	// CgroupParent is required when a limit is set. It must be writable and
+	// have the requested controllers enabled for its children.
 	CgroupParent string
 	MemoryBytes  int64
 	MaxProcesses int // Counts processes and threads.
 }
 
-// Run starts and waits for cmd, then cleans up its cgroup. For limited
-// commands, a zero WaitDelay defaults to one second so a descendant holding
-// an exec.Cmd I/O pipe open cannot prevent cleanup.
+// Run starts an unstarted cmd, waits for it, and cleans up its cgroup.
+// For limited commands, a zero WaitDelay defaults to one second during Run.
+// If a descendant holds an I/O pipe open after a successful exit, Run may
+// return exec.ErrWaitDelay.
 func (r Runner) Run(cmd *exec.Cmd) (runErr error) {
 	if r.MemoryBytes < 0 || r.MaxProcesses < 0 {
 		return errors.New("resource limits must be non-negative")
@@ -60,13 +61,21 @@ func (r Runner) Run(cmd *exec.Cmd) (runErr error) {
 		return err
 	}
 	defer group.Close()
+	return runInCgroup(cmd, int(group.Fd()))
+}
+
+func runInCgroup(cmd *exec.Cmd, groupFD int) error {
+	sysProcAttr, waitDelay := cmd.SysProcAttr, cmd.WaitDelay
+	defer func() {
+		cmd.SysProcAttr, cmd.WaitDelay = sysProcAttr, waitDelay
+	}()
 
 	// Start inside the cgroup so the child is limited before it can execute.
 	attr := syscall.SysProcAttr{}
-	if cmd.SysProcAttr != nil {
-		attr = *cmd.SysProcAttr
+	if sysProcAttr != nil {
+		attr = *sysProcAttr
 	}
-	attr.UseCgroupFD, attr.CgroupFD = true, int(group.Fd())
+	attr.UseCgroupFD, attr.CgroupFD = true, groupFD
 	cmd.SysProcAttr = &attr
 	if cmd.WaitDelay == 0 {
 		cmd.WaitDelay = time.Second
