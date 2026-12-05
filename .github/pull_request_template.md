@@ -1,36 +1,17 @@
-Closes {LINK TO GH ISSUE}
+<!-- If applicable, link the issue this PR closes using `Closes #123`. -->
 
+## Summary
 
-## Description
+<!-- Show what changed with a short diagram, diff sketch, or tree where it helps. -->
 
-A clear and concise description of the PR.
+## Evidence
 
-Use this section for review hints, explanations or discussion points/todos.
+<!-- Include concrete results such as test output or screenshots. -->
 
-- Summary of changes
-- Reasoning
-- Additional context
+- **Before**
+- **After**
 
+## Merge Danger
 
-## Screenshots
-
-Screenshots or a screen recording of the visual changes associated with this PR.
-
-(Feel free to delete this section for non-visual changes.)
-
-
-## Docs
-
-Add any notes that help to document the feature/changes. Doesn't need to be your best writing, just a few words and/or code snippets.
-
-
-## Ready?
-
-Did you do any of the following? If not, no worries, but if you can
-it's really helpful.
-
-- [ ] Documented what's new
-- [ ] Added in-code documentation (wherever needed)
-- [ ] Wrote tests for new components/features
-- [ ] Ran the linter to ensure style guidelines were followed
-- [ ] Created a demo
+- **Door** <!-- One-way or two-way. Mention any rollback constraints. -->
+- **Blast Radius** <!-- Name the area affected and any likely consequences. -->
