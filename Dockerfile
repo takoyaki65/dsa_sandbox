@@ -1,8 +1,11 @@
 FROM golang:1.27.3-alpine
 WORKDIR /src
 COPY go.mod ./
-COPY cmd/ ./cmd/
 COPY runner/ ./runner/
-RUN ["go", "build", "-o", "/usr/local/bin/exec", "./cmd/exec"]
-RUN ["go", "test", "-tags=cgroup_integration", "-c", "-o", "/exec.test", "./cmd/exec"]
-CMD ["/exec.test", "-test.run=^TestExecCgroup$", "-test.v", "-test.timeout=30s"]
+RUN ["go", "test", "-c", "-o", "/runner.test", "./runner"]
+# Move PID 1 into a leaf before enabling controllers in Docker's private cgroup root.
+CMD ["/bin/sh", "-ec", "\
+mkdir /sys/fs/cgroup/test-runner\n\
+echo 0 > /sys/fs/cgroup/test-runner/cgroup.procs\n\
+echo '+memory +pids' > /sys/fs/cgroup/cgroup.subtree_control\n\
+exec /runner.test -test.run='^TestRunWithCgroup$' -test.v -test.timeout=30s"]
