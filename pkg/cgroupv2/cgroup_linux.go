@@ -48,7 +48,11 @@ func Create(c Config) (_ *Group, createErr error) {
 	}()
 
 	if c.MemoryBytes > 0 {
-		if err := writeControl(groupPath, "memory.max", strconv.FormatInt(c.MemoryBytes, 10)); err != nil {
+		if err := writeControl(
+			groupPath,
+			"memory.max",
+			strconv.FormatInt(c.MemoryBytes, 10),
+		); err != nil {
 			return nil, err
 		}
 	}

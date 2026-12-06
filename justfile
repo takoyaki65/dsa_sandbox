@@ -1,11 +1,15 @@
 test_image := "dsa-sandbox-test"
 
-# Check imports and run the local and Docker integration tests.
+# Run lint and the local and Docker integration tests.
 test: lint test-local test-docker
 
-# Check the package import rules.
+# Check Go formatting and package import rules.
 lint:
     golangci-lint run ./...
+
+# Format Go source files.
+fmt:
+    golangci-lint fmt
 
 # Run Go tests on the host.
 test-local:
