@@ -11,11 +11,12 @@ import (
 )
 
 const (
-	memoryMaxControl = "memory.max"
-	pidsMaxControl   = "pids.max"
+	cgroup2SuperMagic = 0x63677270
+	memoryMaxControl  = "memory.max"
+	pidsMaxControl    = "pids.max"
 )
 
-// Group owns a cgroup directory and its open file descriptor.
+// Group owns a cgroup directory at the path assigned by Create and its open file descriptor.
 type Group struct {
 	directory *os.File
 }
@@ -25,6 +26,17 @@ type Group struct {
 func Create(parent string) (*Group, error) {
 	if parent == "" {
 		return nil, errors.New("create cgroup: parent cgroup is required")
+	}
+	var fsInfo syscall.Statfs_t
+	if err := syscall.Statfs(parent, &fsInfo); err != nil {
+		return nil, &os.PathError{
+			Op:   "statfs",
+			Path: parent,
+			Err:  err,
+		}
+	}
+	if fsInfo.Type != cgroup2SuperMagic {
+		return nil, fmt.Errorf("create cgroup: expected a cgroup v2 parent at %q", parent)
 	}
 
 	groupPath, err := os.MkdirTemp(parent, "exec-")

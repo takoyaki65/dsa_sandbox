@@ -73,7 +73,7 @@ func TestRunWithCgroup(t *testing.T) {
 	if !slices.Contains(enabled, "memory") || !slices.Contains(enabled, "pids") {
 		cgroupUnavailable(t, "%s must enable memory and pids for its children", root)
 	}
-	parent, err := newCgroupParent(t, root)
+	parent, err := newCgroupParent(t, root, "+memory +pids")
 	if errors.Is(err, syscall.EROFS) || errors.Is(err, fs.ErrPermission) {
 		cgroupUnavailable(t, "%v", err)
 	}
@@ -115,13 +115,16 @@ func TestRunWithCgroup(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			testParent, err := newCgroupParent(t, parent)
+			testParent, err := newCgroupParent(t, parent, "+memory +pids")
 			if err != nil {
 				t.Fatal(err)
 			}
 			test.run(t, testParent)
 		})
 	}
+	t.Run("cleans up when a requested controller is missing", func(t *testing.T) {
+		testCgroupSetupFailure(t, parent)
+	})
 }
 
 func testCgroupMembership(t *testing.T, parent string) {
@@ -233,6 +236,32 @@ func testCgroupStartFailure(t *testing.T, parent string) {
 	}
 }
 
+func testCgroupSetupFailure(t *testing.T, parent string) {
+	// Enable memory only so Run can apply the first limit before pids.max fails.
+	testParent, err := newCgroupParent(t, parent, "+memory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runner.Runner{
+		Cgroup: runner.CgroupConfig{
+			Parent:      testParent,
+			MemoryBytes: 16 << 20,
+			MaxTasks:    1,
+		},
+	}
+	cmd := exec.Command("true")
+	err = r.Run(cmd)
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) || !errors.Is(err, fs.ErrNotExist) ||
+		filepath.Base(pathErr.Path) != "pids.max" {
+		t.Errorf("Run returned %v, want a missing pids.max control file", err)
+	}
+	if cmd.Process != nil {
+		t.Error("Run started the command after cgroup setup failed")
+	}
+	// The test parent's cleanup also fails if Run leaves a child behind.
+}
+
 func testCgroupCommandSettings(t *testing.T, parent string) {
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
@@ -262,7 +291,7 @@ func cgroupUnavailable(t *testing.T, format string, args ...any) {
 	t.Skipf("%s (try just test-docker)", fmt.Sprintf(format, args...))
 }
 
-func newCgroupParent(t *testing.T, root string) (string, error) {
+func newCgroupParent(t *testing.T, root, controllers string) (string, error) {
 	t.Helper()
 	parent, err := os.MkdirTemp(root, "dsa-sandbox-test-")
 	if err != nil {
@@ -275,7 +304,7 @@ func newCgroupParent(t *testing.T, root string) (string, error) {
 	})
 	if err := os.WriteFile(
 		filepath.Join(parent, "cgroup.subtree_control"),
-		[]byte("+memory +pids"),
+		[]byte(controllers),
 		0,
 	); err != nil {
 		return "", fmt.Errorf("enable controllers for the test cgroup: %w", err)

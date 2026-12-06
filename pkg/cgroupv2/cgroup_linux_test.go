@@ -28,3 +28,15 @@ func TestCreateFailsWhenParentDoesNotExist(t *testing.T) {
 		t.Errorf("Create created entries for the missing parent: %v", entries)
 	}
 }
+
+func TestCreateRejectsOrdinaryDirectory(t *testing.T) {
+	parent := t.TempDir()
+	group, err := cgroupv2.Create(parent)
+	if group != nil {
+		t.Cleanup(func() { _ = group.Close() })
+		t.Error("Create returned a group on an ordinary filesystem")
+	}
+	if err == nil {
+		t.Error("Create accepted a parent outside cgroup v2")
+	}
+}
