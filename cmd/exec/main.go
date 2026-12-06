@@ -16,6 +16,7 @@ func main() {
 	flag.StringVar(&r.CgroupParent, "cgroup", "/sys/fs/cgroup", "parent cgroup for limited commands")
 	flag.Int64Var(&r.MemoryBytes, "memory", 0, "memory limit in bytes (0 disables the limit)")
 	flag.IntVar(&r.MaxProcesses, "pids", 0, "process and thread limit (0 disables the limit)")
+	flag.Int64Var(&r.StackBytes, "stack", 0, "process stack limit in bytes via RLIMIT_STACK (0 keeps the inherited limit).\nRequires util-linux prlimit in PATH and a writable cgroup v2 parent for positive values.")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: exec [options] <command> [args...]")
 		flag.PrintDefaults()

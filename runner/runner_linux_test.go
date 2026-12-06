@@ -30,7 +30,9 @@ func TestRunRejectsInvalidLimitsBeforeStarting(t *testing.T) {
 	}{
 		{name: "negative memory limit", runner: runner.Runner{MemoryBytes: -1}},
 		{name: "negative task limit", runner: runner.Runner{MaxProcesses: -1}},
+		{name: "negative stack limit", runner: runner.Runner{StackBytes: -1}},
 		{name: "missing parent cgroup", runner: runner.Runner{MemoryBytes: 1}},
+		{name: "missing parent cgroup for stack limit", runner: runner.Runner{StackBytes: 1}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cmd := exec.Command("true")

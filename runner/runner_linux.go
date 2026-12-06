@@ -8,17 +8,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
 
-// Runner starts commands with cgroup v2 limits. Zero limits are disabled.
+// Runner starts commands with resource limits in a cgroup v2 child. Zero limits are disabled.
 type Runner struct {
 	// CgroupParent is required when a limit is set. It must be writable and
 	// have the requested controllers enabled for its children.
 	CgroupParent string
 	MemoryBytes  int64
 	MaxProcesses int // Counts processes and threads.
+	// StackBytes caps the process stack using RLIMIT_STACK. Positive values
+	// require util-linux prlimit in PATH and are capped at the inherited hard limit.
+	StackBytes int64
 }
 
 // Run starts an unstarted cmd, waits for it, and cleans up its cgroup.
@@ -26,10 +30,10 @@ type Runner struct {
 // If a descendant holds an I/O pipe open after a successful exit, Run may
 // return exec.ErrWaitDelay.
 func (r Runner) Run(cmd *exec.Cmd) (runErr error) {
-	if r.MemoryBytes < 0 || r.MaxProcesses < 0 {
+	if r.MemoryBytes < 0 || r.MaxProcesses < 0 || r.StackBytes < 0 {
 		return errors.New("resource limits must be non-negative")
 	}
-	if r.MemoryBytes == 0 && r.MaxProcesses == 0 {
+	if r.MemoryBytes == 0 && r.MaxProcesses == 0 && r.StackBytes == 0 {
 		return cmd.Run()
 	}
 	if r.CgroupParent == "" {
@@ -61,10 +65,18 @@ func (r Runner) Run(cmd *exec.Cmd) (runErr error) {
 		return err
 	}
 	defer group.Close()
-	return runInCgroup(cmd, int(group.Fd()))
+	return runInCgroup(cmd, int(group.Fd()), r.StackBytes)
 }
 
-func runInCgroup(cmd *exec.Cmd, groupFD int) error {
+func runInCgroup(cmd *exec.Cmd, groupFD int, stackBytes int64) error {
+	if stackBytes > 0 && cmd.Err == nil && cmd.Path != "" {
+		path, args := cmd.Path, cmd.Args
+		if err := wrapWithStackLimit(cmd, stackBytes); err != nil {
+			return err
+		}
+		defer func() { cmd.Path, cmd.Args = path, args }()
+	}
+
 	sysProcAttr, waitDelay := cmd.SysProcAttr, cmd.WaitDelay
 	defer func() {
 		cmd.SysProcAttr, cmd.WaitDelay = sysProcAttr, waitDelay
@@ -81,6 +93,29 @@ func runInCgroup(cmd *exec.Cmd, groupFD int) error {
 		cmd.WaitDelay = time.Second
 	}
 	return cmd.Run()
+}
+
+func wrapWithStackLimit(cmd *exec.Cmd, stackBytes int64) error {
+	launcher, err := exec.LookPath("prlimit")
+	if err != nil {
+		return fmt.Errorf("stack limit requires util-linux prlimit: %w", err)
+	}
+	var inherited syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_STACK, &inherited); err != nil {
+		return fmt.Errorf("read inherited stack limit: %w", err)
+	}
+	limit := strconv.FormatUint(min(uint64(stackBytes), inherited.Max), 10)
+	path := cmd.Path
+	if !strings.ContainsRune(path, '/') {
+		// Match exec.Cmd's working-directory-relative path instead of searching PATH again.
+		path = "./" + path
+	}
+	args := []string{launcher, "--stack=" + limit, "--", path}
+	if len(cmd.Args) > 1 {
+		args = append(args, cmd.Args[1:]...)
+	}
+	cmd.Path, cmd.Args = launcher, args
+	return nil
 }
 
 func writeControl(group, name, value string) error {

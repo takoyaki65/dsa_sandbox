@@ -62,6 +62,7 @@ func TestRunWithCgroup(t *testing.T) {
 	t.Run("starts inside the configured cgroup", testCgroupMembershipAndLimits)
 	t.Run("enforces the task limit", testCgroupTaskLimit)
 	t.Run("enforces the memory limit", testCgroupMemoryLimit)
+	t.Run("applies the stack limit to the command and its child", testCgroupStackLimit)
 	t.Run("cleans up descendants after exit", testCgroupDescendantCleanup)
 	t.Run("cleans up descendants holding the output pipe", testCgroupInheritedOutputPipe)
 	t.Run("cleans up after a start failure", testCgroupStartFailure)
@@ -119,6 +120,54 @@ func testCgroupMemoryLimit(t *testing.T) {
 	}
 }
 
+func testCgroupStackLimit(t *testing.T) {
+	parent := newCgroupParent(t)
+	r := runner.Runner{CgroupParent: parent, StackBytes: 262145}
+	var inherited syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_STACK, &inherited); err != nil {
+		t.Fatal(err)
+	}
+	const readStackLimit = `
+		while read -r max stack size soft hard unit; do
+			if [ "$max $stack $size" = "Max stack size" ]; then
+				printf '%s %s %s\n' "$soft" "$hard" "$unit"
+				break
+			fi
+		done < /proc/self/limits
+	`
+	cmd := exec.Command("/bin/sh", "-ec", `
+		IFS= read -r membership < /proc/self/cgroup
+		printf '%s\n' "$membership"
+	`+readStackLimit+`
+		/bin/sh -ec "$1"
+		:
+	`, "sh", readStackLimit)
+	var stdout strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = os.Stderr
+	if err := r.Run(cmd); err != nil {
+		t.Fatal(err)
+	}
+	membership, limits, _ := strings.Cut(stdout.String(), "\n")
+	if prefix := "0::/" + filepath.Base(parent) + "/"; !strings.HasPrefix(membership, prefix) {
+		t.Errorf("membership = %q, want prefix %q", membership, prefix)
+	}
+	stackBytes := min(uint64(r.StackBytes), inherited.Max)
+	line := fmt.Sprintf("%d %d bytes\n", stackBytes, stackBytes)
+	if limits != line+line {
+		t.Errorf("stack limits = %q, want %q", limits, line+line)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			t.Errorf("Run left a child cgroup behind: %s", entry.Name())
+		}
+	}
+}
+
 func testCgroupDescendantCleanup(t *testing.T) {
 	r := runner.Runner{CgroupParent: newCgroupParent(t), MaxProcesses: 32}
 	cmd := exec.Command(os.Args[0], "start-background-child")
@@ -149,8 +198,9 @@ func testCgroupStartFailure(t *testing.T) {
 }
 
 func testCgroupCommandSettings(t *testing.T) {
-	r := runner.Runner{CgroupParent: newCgroupParent(t), MaxProcesses: 1}
+	r := runner.Runner{CgroupParent: newCgroupParent(t), MaxProcesses: 1, StackBytes: 1 << 20}
 	cmd := exec.Command("true")
+	path, args := cmd.Path, slices.Clone(cmd.Args)
 	attr := &syscall.SysProcAttr{Setpgid: true}
 	cmd.SysProcAttr = attr
 	if err := r.Run(cmd); err != nil {
@@ -161,6 +211,9 @@ func testCgroupCommandSettings(t *testing.T) {
 	}
 	if cmd.WaitDelay != 0 {
 		t.Errorf("WaitDelay = %s after Run, want zero", cmd.WaitDelay)
+	}
+	if cmd.Path != path || !slices.Equal(cmd.Args, args) {
+		t.Errorf("Run left launcher settings on the command: %q %q", cmd.Path, cmd.Args)
 	}
 }
 

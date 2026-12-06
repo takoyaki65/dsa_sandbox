@@ -1,4 +1,5 @@
 FROM golang:1.27.3-alpine
+RUN apk add --no-cache util-linux-misc
 WORKDIR /src
 COPY go.mod ./
 COPY runner/ ./runner/
