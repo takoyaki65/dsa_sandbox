@@ -12,7 +12,10 @@ import (
 func TestCreateCleansUpAfterSetupFailure(t *testing.T) {
 	// A regular directory lacks the control files created by cgroupfs.
 	parent := t.TempDir()
-	config := cgroupv2.Config{Parent: parent, MemoryBytes: 1}
+	config := cgroupv2.Config{
+		Parent:      parent,
+		MemoryBytes: 1,
+	}
 	group, err := cgroupv2.Create(config)
 	if group != nil {
 		t.Cleanup(func() { _ = group.Close() })

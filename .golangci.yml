@@ -17,3 +17,17 @@ linters:
             - "github.com/takoyaki65/dsa-sandbox/pkg/"
   exclusions:
     generated: disable
+
+formatters:
+  enable:
+    - gofumpt
+    - golines
+  settings:
+    gofumpt:
+      extra:
+        balance-calls: true
+    golines:
+      max-len: 100
+      reformat-tags: false
+  exclusions:
+    generated: strict
