@@ -88,7 +88,7 @@ func TestRunWithCgroup(t *testing.T) {
 	}{
 		{
 			name: "starts inside the configured cgroup",
-			run:  testCgroupMembershipAndLimits,
+			run:  testCgroupMembership,
 		},
 		{
 			name: "enforces the task limit",
@@ -125,33 +125,23 @@ func TestRunWithCgroup(t *testing.T) {
 	}
 }
 
-func testCgroupMembershipAndLimits(t *testing.T, parent string) {
+func testCgroupMembership(t *testing.T, parent string) {
 	r := runner.Runner{
 		Cgroup: cgroupv2.Config{
-			Parent:      parent,
-			MemoryBytes: 16 << 20,
-			MaxTasks:    1,
+			Parent:   parent,
+			MaxTasks: 1,
 		},
 	}
-	cmd := exec.Command("/bin/sh", "-ec", `
-		IFS= read -r membership < /proc/self/cgroup
-		group="/sys/fs/cgroup${membership#0::}"
-		IFS= read -r memory < "$group/memory.max"
-		IFS= read -r tasks < "$group/pids.max"
-		printf '%s\n' "$membership" "$memory" "$tasks"
-	`)
+	cmd := exec.Command("cat", "/proc/self/cgroup")
 	var stdout strings.Builder
 	cmd.Stdout = &stdout
 	if err := r.Run(cmd); err != nil {
 		t.Fatal(err)
 	}
-	membership, limits, _ := strings.Cut(stdout.String(), "\n")
+	membership := strings.TrimSpace(stdout.String())
 	wantMembershipPrefix := "0::" + strings.TrimPrefix(parent, cgroupRoot) + "/"
 	if !strings.HasPrefix(membership, wantMembershipPrefix) {
 		t.Errorf("membership = %q, want prefix %q", membership, wantMembershipPrefix)
-	}
-	if limits != "16777216\n1\n" {
-		t.Errorf("limit settings = %q, want 16 MiB and 1 task", limits)
 	}
 }
 

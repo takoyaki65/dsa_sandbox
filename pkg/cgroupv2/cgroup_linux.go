@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+const (
+	memoryMaxControl = "memory.max"
+	pidsMaxControl   = "pids.max"
+)
+
 // Config specifies the parent and limits for a new cgroup. Zero limits are disabled.
 type Config struct {
 	// Parent must be writable and have the requested controllers enabled for its children.
@@ -50,14 +55,14 @@ func Create(c Config) (_ *Group, createErr error) {
 	if c.MemoryBytes > 0 {
 		if err := writeControl(
 			groupPath,
-			"memory.max",
+			memoryMaxControl,
 			strconv.FormatInt(c.MemoryBytes, 10),
 		); err != nil {
 			return nil, err
 		}
 	}
 	if c.MaxTasks > 0 {
-		if err := writeControl(groupPath, "pids.max", strconv.Itoa(c.MaxTasks)); err != nil {
+		if err := writeControl(groupPath, pidsMaxControl, strconv.Itoa(c.MaxTasks)); err != nil {
 			return nil, err
 		}
 	}
