@@ -16,8 +16,11 @@ import (
 	"github.com/takoyaki65/dsa-sandbox/pkg/cgroupv2"
 )
 
-const cgroupRoot = "/sys/fs/cgroup"
-const cgroupParentEnv = "DSA_TEST_CGROUP_PARENT"
+const (
+	cgroupRoot        = "/sys/fs/cgroup"
+	cgroupParentEnv   = "DSA_TEST_CGROUP_PARENT"
+	cgroupRequiredEnv = "DSA_REQUIRE_CGROUP_TESTS"
+)
 
 func TestMain(m *testing.M) {
 	if len(os.Args) != 2 {
@@ -45,8 +48,8 @@ func TestMain(m *testing.M) {
 }
 
 func TestRunWithCgroup(t *testing.T) {
-	root, required := os.LookupEnv(cgroupParentEnv)
-	if !required {
+	root, configured := os.LookupEnv(cgroupParentEnv)
+	if !configured {
 		root = cgroupRoot
 	}
 	root = filepath.Clean(root)
@@ -181,7 +184,7 @@ func testCgroupCommandSettings(t *testing.T, parent string) {
 
 func cgroupUnavailable(t *testing.T, format string, args ...any) {
 	t.Helper()
-	if _, required := os.LookupEnv(cgroupParentEnv); required {
+	if os.Getenv(cgroupRequiredEnv) == "1" {
 		t.Fatalf(format, args...)
 	}
 	t.Skipf("%s (try just test-docker)", fmt.Sprintf(format, args...))
@@ -201,9 +204,8 @@ func newCgroupParent(t *testing.T, root string) string {
 			t.Errorf("remove test cgroup: %v", err)
 		}
 	})
-	err = os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +pids"), 0)
-	if err != nil {
-		t.Fatalf("enable controllers for the test cgroup: %v", err)
+	if err := os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +pids"), 0); err != nil {
+		cgroupUnavailable(t, "enable controllers for the test cgroup: %v", err)
 	}
 	return parent
 }

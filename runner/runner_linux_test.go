@@ -26,7 +26,7 @@ func TestRunUnlimited(t *testing.T) {
 	}
 }
 
-func TestRunAppliesCgroupSettings(t *testing.T) {
+func TestRunForwardsCgroupSettings(t *testing.T) {
 	parent := t.TempDir()
 	for _, test := range []struct {
 		name    string

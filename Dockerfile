@@ -3,7 +3,7 @@ WORKDIR /src
 COPY go.mod ./
 COPY pkg/ ./pkg/
 RUN ["go", "test", "-c", "-o", "/cgroupv2.test", "./pkg/cgroupv2"]
-ENV DSA_TEST_CGROUP_PARENT=/sys/fs/cgroup
+ENV DSA_REQUIRE_CGROUP_TESTS=1
 # Move PID 1 into a leaf before enabling controllers in Docker's private cgroup root.
 CMD ["/bin/sh", "-ec", "\
 mkdir /sys/fs/cgroup/test-runner\n\
