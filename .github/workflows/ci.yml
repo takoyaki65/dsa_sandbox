@@ -20,5 +20,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          install-only: true
       - uses: extractions/setup-just@v4
       - run: just test

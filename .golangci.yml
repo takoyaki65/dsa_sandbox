@@ -1,0 +1,19 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        pkg:
+          list-mode: strict
+          files:
+            - "${config-path}/pkg/**.go"
+          allow:
+            - "$gostd"
+            - "github.com/takoyaki65/dsa-sandbox/pkg$"
+            - "github.com/takoyaki65/dsa-sandbox/pkg/"
+  exclusions:
+    generated: disable
