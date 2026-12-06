@@ -1,4 +1,4 @@
-package cgroupv2_test
+package runner_test
 
 import (
 	"errors"
@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/takoyaki65/dsa-sandbox/pkg/cgroupv2"
+	"github.com/takoyaki65/dsa-sandbox/runner"
 )
 
 const (
@@ -68,7 +69,13 @@ func TestRunWithCgroup(t *testing.T) {
 	if !slices.Contains(enabled, "memory") || !slices.Contains(enabled, "pids") {
 		cgroupUnavailable(t, "%s must enable memory and pids for its children", root)
 	}
-	parent := newCgroupParent(t, root)
+	parent, err := newCgroupParent(t, root)
+	if errors.Is(err, syscall.EROFS) || errors.Is(err, fs.ErrPermission) {
+		cgroupUnavailable(t, "%v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, test := range []struct {
 		name string
@@ -83,13 +90,17 @@ func TestRunWithCgroup(t *testing.T) {
 		{name: "restores temporary command settings", run: testCgroupCommandSettings},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			test.run(t, newCgroupParent(t, parent))
+			testParent, err := newCgroupParent(t, parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.run(t, testParent)
 		})
 	}
 }
 
 func testCgroupMembershipAndLimits(t *testing.T, parent string) {
-	config := cgroupv2.Config{Parent: parent, MemoryBytes: 16 << 20, MaxTasks: 1}
+	r := runner.Runner{Cgroup: cgroupv2.Config{Parent: parent, MemoryBytes: 16 << 20, MaxTasks: 1}}
 	cmd := exec.Command("/bin/sh", "-ec", `
 		IFS= read -r membership < /proc/self/cgroup
 		group="/sys/fs/cgroup${membership#0::}"
@@ -99,7 +110,7 @@ func testCgroupMembershipAndLimits(t *testing.T, parent string) {
 	`)
 	var stdout strings.Builder
 	cmd.Stdout = &stdout
-	if err := config.Run(cmd); err != nil {
+	if err := r.Run(cmd); err != nil {
 		t.Fatal(err)
 	}
 	membership, limits, _ := strings.Cut(stdout.String(), "\n")
@@ -113,13 +124,13 @@ func testCgroupMembershipAndLimits(t *testing.T, parent string) {
 }
 
 func testCgroupTaskLimit(t *testing.T, parent string) {
-	config := cgroupv2.Config{Parent: parent, MaxTasks: 1}
+	r := runner.Runner{Cgroup: cgroupv2.Config{Parent: parent, MaxTasks: 1}}
 	cmd := exec.Command("xargs", "true")
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	cmd.Stdin = strings.NewReader("argument\n")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	err := config.Run(cmd)
+	err := r.Run(cmd)
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || !strings.Contains(stderr.String(), "Resource temporarily unavailable") {
 		t.Errorf("Run returned %v and stderr %q, want task limit to prevent starting another process", err, stderr.String())
@@ -129,8 +140,8 @@ func testCgroupTaskLimit(t *testing.T, parent string) {
 func testCgroupMemoryLimit(t *testing.T, parent string) {
 	disableCgroupSwap(t, parent)
 
-	config := cgroupv2.Config{Parent: parent, MemoryBytes: 16 << 20}
-	err := config.Run(exec.Command(os.Args[0], "allocate-memory"))
+	r := runner.Runner{Cgroup: cgroupv2.Config{Parent: parent, MemoryBytes: 16 << 20}}
+	err := r.Run(exec.Command(os.Args[0], "allocate-memory"))
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		t.Errorf("Run returned %v, want command killed by SIGKILL", err)
@@ -138,28 +149,28 @@ func testCgroupMemoryLimit(t *testing.T, parent string) {
 }
 
 func testCgroupDescendantCleanup(t *testing.T, parent string) {
-	config := cgroupv2.Config{Parent: parent, MaxTasks: 32}
+	r := runner.Runner{Cgroup: cgroupv2.Config{Parent: parent, MaxTasks: 32}}
 	cmd := exec.Command(os.Args[0], "start-background-child")
-	if err := config.Run(cmd); err != nil {
+	if err := r.Run(cmd); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func testCgroupInheritedOutputPipe(t *testing.T, parent string) {
-	config := cgroupv2.Config{Parent: parent, MaxTasks: 32}
+	r := runner.Runner{Cgroup: cgroupv2.Config{Parent: parent, MaxTasks: 32}}
 	cmd := exec.Command(os.Args[0], "start-background-child")
 	var stdout strings.Builder
 	cmd.Stdout = &stdout
-	err := config.Run(cmd)
+	err := r.Run(cmd)
 	if !errors.Is(err, exec.ErrWaitDelay) || stdout.String() != "started\n" {
 		t.Errorf("Run returned %v and stdout %q, want ErrWaitDelay and %q", err, stdout.String(), "started\n")
 	}
 }
 
 func testCgroupStartFailure(t *testing.T, parent string) {
-	config := cgroupv2.Config{Parent: parent, MaxTasks: 1}
+	r := runner.Runner{Cgroup: cgroupv2.Config{Parent: parent, MaxTasks: 1}}
 	path := filepath.Join(t.TempDir(), "missing-command")
-	err := config.Run(exec.Command(path))
+	err := r.Run(exec.Command(path))
 	var pathErr *os.PathError
 	if !errors.As(err, &pathErr) || !errors.Is(pathErr, fs.ErrNotExist) || pathErr.Path != path {
 		t.Errorf("Run returned %v, want file not found for %s", err, path)
@@ -167,11 +178,11 @@ func testCgroupStartFailure(t *testing.T, parent string) {
 }
 
 func testCgroupCommandSettings(t *testing.T, parent string) {
-	config := cgroupv2.Config{Parent: parent, MaxTasks: 1}
+	r := runner.Runner{Cgroup: cgroupv2.Config{Parent: parent, MaxTasks: 1}}
 	cmd := exec.Command("true")
 	attr := &syscall.SysProcAttr{Setpgid: true}
 	cmd.SysProcAttr = attr
-	if err := config.Run(cmd); err != nil {
+	if err := r.Run(cmd); err != nil {
 		t.Fatal(err)
 	}
 	if cmd.SysProcAttr != attr || cmd.SysProcAttr.UseCgroupFD {
@@ -190,14 +201,11 @@ func cgroupUnavailable(t *testing.T, format string, args ...any) {
 	t.Skipf("%s (try just test-docker)", fmt.Sprintf(format, args...))
 }
 
-func newCgroupParent(t *testing.T, root string) string {
+func newCgroupParent(t *testing.T, root string) (string, error) {
 	t.Helper()
 	parent, err := os.MkdirTemp(root, "dsa-sandbox-test-")
-	if errors.Is(err, syscall.EROFS) || errors.Is(err, fs.ErrPermission) {
-		cgroupUnavailable(t, "create test cgroup: %v", err)
-	}
 	if err != nil {
-		t.Fatal(err)
+		return "", fmt.Errorf("create test cgroup: %w", err)
 	}
 	t.Cleanup(func() {
 		if err := os.Remove(parent); err != nil {
@@ -205,9 +213,9 @@ func newCgroupParent(t *testing.T, root string) string {
 		}
 	})
 	if err := os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +pids"), 0); err != nil {
-		cgroupUnavailable(t, "enable controllers for the test cgroup: %v", err)
+		return "", fmt.Errorf("enable controllers for the test cgroup: %w", err)
 	}
-	return parent
+	return parent, nil
 }
 
 func disableCgroupSwap(t *testing.T, parent string) {
