@@ -17,11 +17,7 @@ import (
 func TestGroupLimits(t *testing.T) {
 	const memoryBytes = 16 << 20
 	const maxTasks = 1
-	group, err := cgroupv2.Create(cgroupv2.Config{
-		Parent:      cgroupParent(t),
-		MemoryBytes: memoryBytes,
-		MaxTasks:    maxTasks,
-	})
+	group, err := cgroupv2.Create(cgroupParent(t))
 	if errors.Is(err, syscall.EROFS) || errors.Is(err, fs.ErrPermission) {
 		cgroupUnavailable(t, "%v", err)
 	}
@@ -36,21 +32,32 @@ func TestGroupLimits(t *testing.T) {
 
 	for _, test := range []struct {
 		control string
+		set     func(cgroupv2.Limit) error
 		read    func() (cgroupv2.Limit, error)
 		want    uint64
 	}{
 		{
 			control: "memory.max",
+			set:     group.SetMemoryLimit,
 			read:    group.MemoryLimit,
 			want:    memoryBytes,
 		},
 		{
 			control: "pids.max",
+			set:     group.SetTaskLimit,
 			read:    group.TaskLimit,
 			want:    maxTasks,
 		},
 	} {
 		t.Run(test.control, func(t *testing.T) {
+			unlimited := cgroupv2.Limit{Unlimited: true}
+			if got, err := test.read(); err != nil || got != unlimited {
+				t.Fatalf("initial limit = %+v, %v, want %+v", got, err, unlimited)
+			}
+			finite := cgroupv2.Limit{Value: test.want}
+			if err := test.set(finite); err != nil {
+				t.Fatal(err)
+			}
 			// Check the kernel's setting independently of the public read method.
 			path := fmt.Sprintf("/proc/self/fd/%d/%s", group.FD(), test.control)
 			data, err := os.ReadFile(path)
@@ -60,9 +67,16 @@ func TestGroupLimits(t *testing.T) {
 			if got, want := strings.TrimSpace(string(data)), fmt.Sprint(test.want); got != want {
 				t.Errorf("%s = %q, want %q", test.control, got, want)
 			}
-			limit, err := test.read()
-			if err != nil || limit != (cgroupv2.Limit{Value: test.want}) {
-				t.Errorf("read %s = %+v, %v, want limit %d", test.control, limit, err, test.want)
+			if got, err := test.read(); err != nil || got != finite {
+				t.Errorf("limit = %+v, %v, want %+v", got, err, finite)
+			}
+			for _, want := range []cgroupv2.Limit{{}, unlimited} {
+				if err := test.set(want); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := test.read(); err != nil || got != want {
+					t.Errorf("limit = %+v, %v, want %+v", got, err, want)
+				}
 			}
 		})
 	}

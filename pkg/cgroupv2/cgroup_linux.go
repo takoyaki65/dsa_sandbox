@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 )
@@ -16,58 +15,27 @@ const (
 	pidsMaxControl   = "pids.max"
 )
 
-// Config specifies the parent and limits for a new cgroup. Zero limits are disabled.
-type Config struct {
-	// Parent must be writable and have the requested controllers enabled for its children.
-	Parent      string
-	MemoryBytes int64
-	MaxTasks    int // Counts processes and threads.
-}
-
 // Group owns a cgroup directory and its open file descriptor.
 type Group struct {
 	directory *os.File
 }
 
-// Create creates a child of c.Parent with the requested limits.
-// It removes the child if setup fails. The caller must close the returned Group.
-func Create(c Config) (_ *Group, createErr error) {
-	if c.MemoryBytes < 0 || c.MaxTasks < 0 {
-		return nil, errors.New("resource limits must be non-negative")
-	}
-	if c.Parent == "" {
+// Create creates a new cgroup directly under an existing, writable cgroup v2 parent.
+// The caller must close the returned Group.
+func Create(parent string) (*Group, error) {
+	if parent == "" {
 		return nil, errors.New("create cgroup: parent cgroup is required")
 	}
 
-	groupPath, err := os.MkdirTemp(c.Parent, "exec-")
+	groupPath, err := os.MkdirTemp(parent, "exec-")
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if createErr == nil {
-			return
-		}
-		if err := removeCgroup(groupPath); err != nil {
-			createErr = errors.Join(createErr, fmt.Errorf("clean up cgroup: %w", err))
-		}
-	}()
-
-	if c.MemoryBytes > 0 {
-		if err := writeControl(
-			groupPath,
-			memoryMaxControl,
-			strconv.FormatInt(c.MemoryBytes, 10),
-		); err != nil {
-			return nil, err
-		}
-	}
-	if c.MaxTasks > 0 {
-		if err := writeControl(groupPath, pidsMaxControl, strconv.Itoa(c.MaxTasks)); err != nil {
-			return nil, err
-		}
-	}
 	directory, err := os.Open(groupPath)
 	if err != nil {
+		if cleanupErr := os.Remove(groupPath); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("clean up cgroup: %w", cleanupErr))
+		}
 		return nil, err
 	}
 	return &Group{directory: directory}, nil
@@ -79,13 +47,38 @@ func (g *Group) FD() int {
 	return int(g.directory.Fd())
 }
 
-// Close releases the descriptor and removes the cgroup, killing remaining processes if needed.
+// Close removes the cgroup and releases the descriptor, killing remaining
+// processes if needed. The group must be a leaf cgroup.
 func (g *Group) Close() error {
-	return errors.Join(g.directory.Close(), removeCgroup(g.directory.Name()))
+	return errors.Join(g.removeCgroup(), g.directory.Close())
 }
 
-func writeControl(group, name, value string) error {
-	file, err := os.OpenFile(filepath.Join(group, name), os.O_WRONLY, 0)
+func (g *Group) openControl(name string, flags int) (*os.File, error) {
+	conn, err := g.directory.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var fd int
+	var openErr error
+	// Keep the group descriptor valid while opening the control file relative to it.
+	if err := conn.Control(func(dirFD uintptr) {
+		fd, openErr = syscall.Openat(int(dirFD), name, flags|syscall.O_CLOEXEC, 0)
+	}); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(g.directory.Name(), name)
+	if openErr != nil {
+		return nil, &os.PathError{
+			Op:   "open",
+			Path: path,
+			Err:  openErr,
+		}
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+func (g *Group) writeControl(name, value string) error {
+	file, err := g.openControl(name, os.O_WRONLY)
 	if err != nil {
 		return err
 	}
@@ -94,13 +87,14 @@ func writeControl(group, name, value string) error {
 	return err
 }
 
-func removeCgroup(path string) error {
+func (g *Group) removeCgroup() error {
+	path := g.directory.Name()
 	err := os.Remove(path)
 	if !errors.Is(err, syscall.EBUSY) {
 		return err
 	}
 	// The cgroup may still contain processes.
-	if err := writeControl(path, "cgroup.kill", "1"); err != nil {
+	if err := g.writeControl("cgroup.kill", "1"); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(time.Second)

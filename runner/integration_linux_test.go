@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/takoyaki65/dsa-sandbox/pkg/cgroupv2"
 	"github.com/takoyaki65/dsa-sandbox/runner"
 )
 
@@ -127,7 +126,7 @@ func TestRunWithCgroup(t *testing.T) {
 
 func testCgroupMembership(t *testing.T, parent string) {
 	r := runner.Runner{
-		Cgroup: cgroupv2.Config{
+		Cgroup: runner.CgroupConfig{
 			Parent:   parent,
 			MaxTasks: 1,
 		},
@@ -147,7 +146,7 @@ func testCgroupMembership(t *testing.T, parent string) {
 
 func testCgroupTaskLimit(t *testing.T, parent string) {
 	r := runner.Runner{
-		Cgroup: cgroupv2.Config{
+		Cgroup: runner.CgroupConfig{
 			Parent:   parent,
 			MaxTasks: 1,
 		},
@@ -173,7 +172,7 @@ func testCgroupMemoryLimit(t *testing.T, parent string) {
 	disableCgroupSwap(t, parent)
 
 	r := runner.Runner{
-		Cgroup: cgroupv2.Config{
+		Cgroup: runner.CgroupConfig{
 			Parent:      parent,
 			MemoryBytes: 16 << 20,
 		},
@@ -187,7 +186,7 @@ func testCgroupMemoryLimit(t *testing.T, parent string) {
 
 func testCgroupDescendantCleanup(t *testing.T, parent string) {
 	r := runner.Runner{
-		Cgroup: cgroupv2.Config{
+		Cgroup: runner.CgroupConfig{
 			Parent:   parent,
 			MaxTasks: 32,
 		},
@@ -200,7 +199,7 @@ func testCgroupDescendantCleanup(t *testing.T, parent string) {
 
 func testCgroupInheritedOutputPipe(t *testing.T, parent string) {
 	r := runner.Runner{
-		Cgroup: cgroupv2.Config{
+		Cgroup: runner.CgroupConfig{
 			Parent:   parent,
 			MaxTasks: 32,
 		},
@@ -221,7 +220,7 @@ func testCgroupInheritedOutputPipe(t *testing.T, parent string) {
 
 func testCgroupStartFailure(t *testing.T, parent string) {
 	r := runner.Runner{
-		Cgroup: cgroupv2.Config{
+		Cgroup: runner.CgroupConfig{
 			Parent:   parent,
 			MaxTasks: 1,
 		},
@@ -236,7 +235,7 @@ func testCgroupStartFailure(t *testing.T, parent string) {
 
 func testCgroupCommandSettings(t *testing.T, parent string) {
 	r := runner.Runner{
-		Cgroup: cgroupv2.Config{
+		Cgroup: runner.CgroupConfig{
 			Parent:   parent,
 			MaxTasks: 1,
 		},

@@ -3,30 +3,30 @@ package runner_test
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
-	"github.com/takoyaki65/dsa-sandbox/pkg/cgroupv2"
 	"github.com/takoyaki65/dsa-sandbox/runner"
 )
 
 func TestRunRejectsInvalidLimitsBeforeStarting(t *testing.T) {
 	for _, test := range []struct {
 		name   string
-		config cgroupv2.Config
+		config runner.CgroupConfig
 	}{
 		{
 			name:   "negative memory limit",
-			config: cgroupv2.Config{MemoryBytes: -1},
+			config: runner.CgroupConfig{MemoryBytes: -1},
 		},
 		{
 			name:   "negative task limit",
-			config: cgroupv2.Config{MaxTasks: -1},
+			config: runner.CgroupConfig{MaxTasks: -1},
 		},
 		{
 			name:   "missing parent cgroup",
-			config: cgroupv2.Config{MemoryBytes: 1},
+			config: runner.CgroupConfig{MemoryBytes: 1},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -46,12 +46,12 @@ func TestRunFailsWhenControllerIsMissing(t *testing.T) {
 	parent := t.TempDir()
 	for _, test := range []struct {
 		name    string
-		config  cgroupv2.Config
+		config  runner.CgroupConfig
 		control string
 	}{
 		{
 			name: "memory limit",
-			config: cgroupv2.Config{
+			config: runner.CgroupConfig{
 				Parent:      parent,
 				MemoryBytes: 1,
 			},
@@ -59,7 +59,7 @@ func TestRunFailsWhenControllerIsMissing(t *testing.T) {
 		},
 		{
 			name: "task limit",
-			config: cgroupv2.Config{
+			config: runner.CgroupConfig{
 				Parent:   parent,
 				MaxTasks: 1,
 			},
@@ -77,6 +77,13 @@ func TestRunFailsWhenControllerIsMissing(t *testing.T) {
 			}
 			if cmd.Process != nil {
 				t.Error("Run started the command after cgroup setup failed")
+			}
+			entries, err := os.ReadDir(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("Run left entries after cgroup setup failed: %v", entries)
 			}
 		})
 	}
