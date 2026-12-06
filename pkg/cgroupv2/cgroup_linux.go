@@ -4,7 +4,6 @@ package cgroupv2
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,11 +17,6 @@ type Config struct {
 	Parent      string
 	MemoryBytes int64
 	MaxTasks    int // Counts processes and threads.
-}
-
-// HasLimits reports whether any limit is nonzero, including an invalid negative limit.
-func (c Config) HasLimits() bool {
-	return c.MemoryBytes != 0 || c.MaxTasks != 0
 }
 
 // Group owns a cgroup directory and its open file descriptor.
@@ -87,7 +81,7 @@ func writeControl(group, name, value string) error {
 		return err
 	}
 	defer file.Close()
-	_, err = io.WriteString(file, value)
+	_, err = file.WriteString(value)
 	return err
 }
 

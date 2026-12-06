@@ -20,7 +20,7 @@ type Runner struct {
 // If a descendant holds an I/O pipe open after a successful exit, Run may
 // return exec.ErrWaitDelay.
 func (r Runner) Run(cmd *exec.Cmd) (runErr error) {
-	if !r.Cgroup.HasLimits() {
+	if r.Cgroup.MemoryBytes == 0 && r.Cgroup.MaxTasks == 0 {
 		return cmd.Run()
 	}
 	group, err := cgroupv2.Create(r.Cgroup)

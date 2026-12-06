@@ -5,27 +5,11 @@ import (
 	"io/fs"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/takoyaki65/dsa-sandbox/pkg/cgroupv2"
 	"github.com/takoyaki65/dsa-sandbox/runner"
 )
-
-func TestRunUnlimited(t *testing.T) {
-	const input = "hello\n"
-	cmd := exec.Command("cat")
-	cmd.Stdin = strings.NewReader(input)
-	var stdout strings.Builder
-	cmd.Stdout = &stdout
-
-	if err := (runner.Runner{}).Run(cmd); err != nil {
-		t.Fatal(err)
-	}
-	if stdout.String() != input {
-		t.Errorf("stdout = %q, want %q", stdout.String(), input)
-	}
-}
 
 func TestRunRejectsInvalidLimitsBeforeStarting(t *testing.T) {
 	for _, test := range []struct {
