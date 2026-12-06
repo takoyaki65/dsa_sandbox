@@ -1,7 +1,10 @@
 package runner_test
 
 import (
+	"errors"
+	"io/fs"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,22 +26,21 @@ func TestRunUnlimited(t *testing.T) {
 	}
 }
 
-func TestRunRejectsInvalidLimitsBeforeStarting(t *testing.T) {
+func TestRunAppliesCgroupSettings(t *testing.T) {
+	parent := t.TempDir()
 	for _, test := range []struct {
-		name   string
-		runner runner.Runner
+		name    string
+		runner  runner.Runner
+		control string
 	}{
-		{name: "negative memory limit", runner: runner.Runner{MemoryBytes: -1}},
-		{name: "negative task limit", runner: runner.Runner{MaxProcesses: -1}},
-		{name: "missing parent cgroup", runner: runner.Runner{MemoryBytes: 1}},
+		{name: "memory limit", runner: runner.Runner{CgroupParent: parent, MemoryBytes: 1}, control: "memory.max"},
+		{name: "task limit", runner: runner.Runner{CgroupParent: parent, MaxProcesses: 1}, control: "pids.max"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cmd := exec.Command("true")
-			if err := test.runner.Run(cmd); err == nil {
-				t.Fatal("Run accepted an invalid configuration")
-			}
-			if cmd.Process != nil {
-				t.Error("Run started the command with an invalid configuration")
+			err := test.runner.Run(exec.Command("true"))
+			var pathErr *fs.PathError
+			if !errors.As(err, &pathErr) || !errors.Is(err, fs.ErrNotExist) || filepath.Base(pathErr.Path) != test.control {
+				t.Errorf("Run returned %v, want a missing %s control file", err, test.control)
 			}
 		})
 	}

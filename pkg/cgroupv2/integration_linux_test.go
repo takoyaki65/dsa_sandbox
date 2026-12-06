@@ -1,4 +1,4 @@
-package runner_test
+package cgroupv2_test
 
 import (
 	"errors"
@@ -13,10 +13,11 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/takoyaki65/dsa-sandbox/runner"
+	"github.com/takoyaki65/dsa-sandbox/pkg/cgroupv2"
 )
 
 const cgroupRoot = "/sys/fs/cgroup"
+const cgroupParentEnv = "DSA_TEST_CGROUP_PARENT"
 
 func TestMain(m *testing.M) {
 	if len(os.Args) != 2 {
@@ -44,33 +45,48 @@ func TestMain(m *testing.M) {
 }
 
 func TestRunWithCgroup(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("cgroup tests require root (run sudo go test -count=1 ./...)")
+	root, required := os.LookupEnv(cgroupParentEnv)
+	if !required {
+		root = cgroupRoot
 	}
-	controllers, err := os.ReadFile(filepath.Join(cgroupRoot, "cgroup.subtree_control"))
-	if errors.Is(err, fs.ErrNotExist) {
-		t.Skip("cgroup v2 is unavailable at /sys/fs/cgroup (try just test-docker)")
+	root = filepath.Clean(root)
+	relative, err := filepath.Rel(cgroupRoot, root)
+	if err != nil || !filepath.IsLocal(relative) {
+		t.Fatalf("%s must be an absolute path at or below %s, got %q", cgroupParentEnv, cgroupRoot, root)
+	}
+	controllers, err := os.ReadFile(filepath.Join(root, "cgroup.subtree_control"))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		cgroupUnavailable(t, "read enabled controllers: %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	enabled := strings.Fields(string(controllers))
 	if !slices.Contains(enabled, "memory") || !slices.Contains(enabled, "pids") {
-		t.Skip("the cgroup root must enable memory and pids for its children (try just test-docker)")
+		cgroupUnavailable(t, "%s must enable memory and pids for its children", root)
 	}
+	parent := newCgroupParent(t, root)
 
-	t.Run("starts inside the configured cgroup", testCgroupMembershipAndLimits)
-	t.Run("enforces the task limit", testCgroupTaskLimit)
-	t.Run("enforces the memory limit", testCgroupMemoryLimit)
-	t.Run("cleans up descendants after exit", testCgroupDescendantCleanup)
-	t.Run("cleans up descendants holding the output pipe", testCgroupInheritedOutputPipe)
-	t.Run("cleans up after a start failure", testCgroupStartFailure)
-	t.Run("restores temporary command settings", testCgroupCommandSettings)
+	for _, test := range []struct {
+		name string
+		run  func(*testing.T, string)
+	}{
+		{name: "starts inside the configured cgroup", run: testCgroupMembershipAndLimits},
+		{name: "enforces the task limit", run: testCgroupTaskLimit},
+		{name: "enforces the memory limit", run: testCgroupMemoryLimit},
+		{name: "cleans up descendants after exit", run: testCgroupDescendantCleanup},
+		{name: "cleans up descendants holding the output pipe", run: testCgroupInheritedOutputPipe},
+		{name: "cleans up after a start failure", run: testCgroupStartFailure},
+		{name: "restores temporary command settings", run: testCgroupCommandSettings},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.run(t, newCgroupParent(t, parent))
+		})
+	}
 }
 
-func testCgroupMembershipAndLimits(t *testing.T) {
-	parent := newCgroupParent(t)
-	r := runner.Runner{CgroupParent: parent, MemoryBytes: 16 << 20, MaxProcesses: 1}
+func testCgroupMembershipAndLimits(t *testing.T, parent string) {
+	config := cgroupv2.Config{Parent: parent, MemoryBytes: 16 << 20, MaxTasks: 1}
 	cmd := exec.Command("/bin/sh", "-ec", `
 		IFS= read -r membership < /proc/self/cgroup
 		group="/sys/fs/cgroup${membership#0::}"
@@ -80,11 +96,11 @@ func testCgroupMembershipAndLimits(t *testing.T) {
 	`)
 	var stdout strings.Builder
 	cmd.Stdout = &stdout
-	if err := r.Run(cmd); err != nil {
+	if err := config.Run(cmd); err != nil {
 		t.Fatal(err)
 	}
 	membership, limits, _ := strings.Cut(stdout.String(), "\n")
-	wantMembershipPrefix := "0::/" + filepath.Base(parent) + "/"
+	wantMembershipPrefix := "0::" + strings.TrimPrefix(parent, cgroupRoot) + "/"
 	if !strings.HasPrefix(membership, wantMembershipPrefix) {
 		t.Errorf("membership = %q, want prefix %q", membership, wantMembershipPrefix)
 	}
@@ -93,67 +109,66 @@ func testCgroupMembershipAndLimits(t *testing.T) {
 	}
 }
 
-func testCgroupTaskLimit(t *testing.T) {
-	r := runner.Runner{CgroupParent: newCgroupParent(t), MaxProcesses: 1}
+func testCgroupTaskLimit(t *testing.T, parent string) {
+	config := cgroupv2.Config{Parent: parent, MaxTasks: 1}
 	cmd := exec.Command("xargs", "true")
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	cmd.Stdin = strings.NewReader("argument\n")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	err := r.Run(cmd)
+	err := config.Run(cmd)
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || !strings.Contains(stderr.String(), "Resource temporarily unavailable") {
 		t.Errorf("Run returned %v and stderr %q, want task limit to prevent starting another process", err, stderr.String())
 	}
 }
 
-func testCgroupMemoryLimit(t *testing.T) {
-	parent := newCgroupParent(t)
+func testCgroupMemoryLimit(t *testing.T, parent string) {
 	disableCgroupSwap(t, parent)
 
-	r := runner.Runner{CgroupParent: parent, MemoryBytes: 16 << 20}
-	err := r.Run(exec.Command(os.Args[0], "allocate-memory"))
+	config := cgroupv2.Config{Parent: parent, MemoryBytes: 16 << 20}
+	err := config.Run(exec.Command(os.Args[0], "allocate-memory"))
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		t.Errorf("Run returned %v, want command killed by SIGKILL", err)
 	}
 }
 
-func testCgroupDescendantCleanup(t *testing.T) {
-	r := runner.Runner{CgroupParent: newCgroupParent(t), MaxProcesses: 32}
+func testCgroupDescendantCleanup(t *testing.T, parent string) {
+	config := cgroupv2.Config{Parent: parent, MaxTasks: 32}
 	cmd := exec.Command(os.Args[0], "start-background-child")
-	if err := r.Run(cmd); err != nil {
+	if err := config.Run(cmd); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func testCgroupInheritedOutputPipe(t *testing.T) {
-	r := runner.Runner{CgroupParent: newCgroupParent(t), MaxProcesses: 32}
+func testCgroupInheritedOutputPipe(t *testing.T, parent string) {
+	config := cgroupv2.Config{Parent: parent, MaxTasks: 32}
 	cmd := exec.Command(os.Args[0], "start-background-child")
 	var stdout strings.Builder
 	cmd.Stdout = &stdout
-	err := r.Run(cmd)
+	err := config.Run(cmd)
 	if !errors.Is(err, exec.ErrWaitDelay) || stdout.String() != "started\n" {
 		t.Errorf("Run returned %v and stdout %q, want ErrWaitDelay and %q", err, stdout.String(), "started\n")
 	}
 }
 
-func testCgroupStartFailure(t *testing.T) {
-	r := runner.Runner{CgroupParent: newCgroupParent(t), MaxProcesses: 1}
+func testCgroupStartFailure(t *testing.T, parent string) {
+	config := cgroupv2.Config{Parent: parent, MaxTasks: 1}
 	path := filepath.Join(t.TempDir(), "missing-command")
-	err := r.Run(exec.Command(path))
+	err := config.Run(exec.Command(path))
 	var pathErr *os.PathError
 	if !errors.As(err, &pathErr) || !errors.Is(pathErr, fs.ErrNotExist) || pathErr.Path != path {
 		t.Errorf("Run returned %v, want file not found for %s", err, path)
 	}
 }
 
-func testCgroupCommandSettings(t *testing.T) {
-	r := runner.Runner{CgroupParent: newCgroupParent(t), MaxProcesses: 1}
+func testCgroupCommandSettings(t *testing.T, parent string) {
+	config := cgroupv2.Config{Parent: parent, MaxTasks: 1}
 	cmd := exec.Command("true")
 	attr := &syscall.SysProcAttr{Setpgid: true}
 	cmd.SysProcAttr = attr
-	if err := r.Run(cmd); err != nil {
+	if err := config.Run(cmd); err != nil {
 		t.Fatal(err)
 	}
 	if cmd.SysProcAttr != attr || cmd.SysProcAttr.UseCgroupFD {
@@ -164,11 +179,19 @@ func testCgroupCommandSettings(t *testing.T) {
 	}
 }
 
-func newCgroupParent(t *testing.T) string {
+func cgroupUnavailable(t *testing.T, format string, args ...any) {
 	t.Helper()
-	parent, err := os.MkdirTemp(cgroupRoot, "dsa-sandbox-test-")
+	if _, required := os.LookupEnv(cgroupParentEnv); required {
+		t.Fatalf(format, args...)
+	}
+	t.Skipf("%s (try just test-docker)", fmt.Sprintf(format, args...))
+}
+
+func newCgroupParent(t *testing.T, root string) string {
+	t.Helper()
+	parent, err := os.MkdirTemp(root, "dsa-sandbox-test-")
 	if errors.Is(err, syscall.EROFS) || errors.Is(err, fs.ErrPermission) {
-		t.Skipf("cgroup v2 must be writable (try just test-docker): %v", err)
+		cgroupUnavailable(t, "create test cgroup: %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +203,7 @@ func newCgroupParent(t *testing.T) string {
 	})
 	err = os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +pids"), 0)
 	if err != nil {
-		t.Fatalf("enable controllers for the test cgroup (requires writable cgroup v2 with memory and pids enabled for children of /sys/fs/cgroup): %v", err)
+		t.Fatalf("enable controllers for the test cgroup: %v", err)
 	}
 	return parent
 }
