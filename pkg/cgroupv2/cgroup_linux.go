@@ -1,4 +1,4 @@
-// Package cgroupv2 runs Linux commands with cgroup v2 resource limits.
+// Package cgroupv2 creates and manages Linux cgroups with resource limits.
 package cgroupv2
 
 import (
@@ -6,82 +6,79 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
 )
 
-// Config controls the cgroup v2 limits for a command. Zero limits are disabled.
+// Config specifies the parent and limits for a new cgroup. Zero limits are disabled.
 type Config struct {
-	// Parent is required when a limit is set. It must be writable and
-	// have the requested controllers enabled for its children.
+	// Parent must be writable and have the requested controllers enabled for its children.
 	Parent      string
 	MemoryBytes int64
 	MaxTasks    int // Counts processes and threads.
 }
 
-// Run starts an unstarted cmd, waits for it, and cleans up its cgroup.
-// For limited commands, a zero WaitDelay defaults to one second during Run.
-// If a descendant holds an I/O pipe open after a successful exit, Run may
-// return exec.ErrWaitDelay.
-func (c Config) Run(cmd *exec.Cmd) (runErr error) {
+// HasLimits reports whether any limit is nonzero, including an invalid negative limit.
+func (c Config) HasLimits() bool {
+	return c.MemoryBytes != 0 || c.MaxTasks != 0
+}
+
+// Group owns a cgroup directory and its open file descriptor.
+type Group struct {
+	directory *os.File
+}
+
+// Create creates a child of c.Parent with the requested limits.
+// It removes the child if setup fails. The caller must close the returned Group.
+func Create(c Config) (_ *Group, createErr error) {
 	if c.MemoryBytes < 0 || c.MaxTasks < 0 {
-		return errors.New("resource limits must be non-negative")
-	}
-	if c.MemoryBytes == 0 && c.MaxTasks == 0 {
-		return cmd.Run()
+		return nil, errors.New("resource limits must be non-negative")
 	}
 	if c.Parent == "" {
-		return errors.New("limited commands require a parent cgroup")
+		return nil, errors.New("create cgroup: parent cgroup is required")
 	}
 
 	groupPath, err := os.MkdirTemp(c.Parent, "exec-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() {
+		if createErr == nil {
+			return
+		}
 		if err := removeCgroup(groupPath); err != nil {
-			runErr = errors.Join(runErr, fmt.Errorf("clean up cgroup: %w", err))
+			createErr = errors.Join(createErr, fmt.Errorf("clean up cgroup: %w", err))
 		}
 	}()
 
 	if c.MemoryBytes > 0 {
 		if err := writeControl(groupPath, "memory.max", strconv.FormatInt(c.MemoryBytes, 10)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if c.MaxTasks > 0 {
 		if err := writeControl(groupPath, "pids.max", strconv.Itoa(c.MaxTasks)); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	group, err := os.Open(groupPath)
+	directory, err := os.Open(groupPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer group.Close()
-	return runInCgroup(cmd, int(group.Fd()))
+	return &Group{directory: directory}, nil
 }
 
-func runInCgroup(cmd *exec.Cmd, groupFD int) error {
-	sysProcAttr, waitDelay := cmd.SysProcAttr, cmd.WaitDelay
-	defer func() {
-		cmd.SysProcAttr, cmd.WaitDelay = sysProcAttr, waitDelay
-	}()
+// FD returns the borrowed cgroup descriptor for starting a process in the group.
+// It is valid until Close is called.
+func (g *Group) FD() int {
+	return int(g.directory.Fd())
+}
 
-	// Start inside the cgroup so the child is limited before it can execute.
-	attr := syscall.SysProcAttr{}
-	if sysProcAttr != nil {
-		attr = *sysProcAttr
-	}
-	attr.UseCgroupFD, attr.CgroupFD = true, groupFD
-	cmd.SysProcAttr = &attr
-	if cmd.WaitDelay == 0 {
-		cmd.WaitDelay = time.Second
-	}
-	return cmd.Run()
+// Close releases the descriptor and removes the cgroup, killing remaining processes if needed.
+func (g *Group) Close() error {
+	return errors.Join(g.directory.Close(), removeCgroup(g.directory.Name()))
 }
 
 func writeControl(group, name, value string) error {
@@ -99,7 +96,7 @@ func removeCgroup(path string) error {
 	if !errors.Is(err, syscall.EBUSY) {
 		return err
 	}
-	// The command exited but left descendants behind.
+	// The cgroup may still contain processes.
 	if err := writeControl(path, "cgroup.kill", "1"); err != nil {
 		return err
 	}
