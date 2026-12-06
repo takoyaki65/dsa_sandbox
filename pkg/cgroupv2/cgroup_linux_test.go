@@ -4,31 +4,39 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/takoyaki65/dsa-sandbox/pkg/cgroupv2"
 )
 
-func TestCreateCleansUpAfterSetupFailure(t *testing.T) {
-	// A regular directory lacks the control files created by cgroupfs.
+func TestCreateFailsWhenParentDoesNotExist(t *testing.T) {
 	parent := t.TempDir()
-	config := cgroupv2.Config{
-		Parent:      parent,
-		MemoryBytes: 1,
-	}
-	group, err := cgroupv2.Create(config)
+	group, err := cgroupv2.Create(filepath.Join(parent, "missing"))
 	if group != nil {
 		t.Cleanup(func() { _ = group.Close() })
-		t.Error("Create returned a group after setup failed")
+		t.Error("Create returned a group with a missing parent")
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("Create returned %v, want a missing control file error", err)
+		t.Fatalf("Create returned %v, want a missing parent error", err)
 	}
 	entries, err := os.ReadDir(parent)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 0 {
-		t.Errorf("Create left entries under the parent after setup failed: %v", entries)
+		t.Errorf("Create created entries for the missing parent: %v", entries)
+	}
+}
+
+func TestCreateRejectsOrdinaryDirectory(t *testing.T) {
+	parent := t.TempDir()
+	group, err := cgroupv2.Create(parent)
+	if group != nil {
+		t.Cleanup(func() { _ = group.Close() })
+		t.Error("Create returned a group on an ordinary filesystem")
+	}
+	if err == nil {
+		t.Error("Create accepted a parent outside cgroup v2")
 	}
 }

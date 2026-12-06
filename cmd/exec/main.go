@@ -8,12 +8,11 @@ import (
 	"os/exec"
 	"syscall"
 
-	"github.com/takoyaki65/dsa-sandbox/pkg/cgroupv2"
 	"github.com/takoyaki65/dsa-sandbox/runner"
 )
 
 func main() {
-	var config cgroupv2.Config
+	var config runner.CgroupConfig
 	flag.StringVar(&config.Parent, "cgroup", "/sys/fs/cgroup", "parent cgroup for limited commands")
 	flag.Int64Var(&config.MemoryBytes, "memory", 0, "memory limit in bytes (0 disables the limit)")
 	flag.IntVar(&config.MaxTasks, "pids", 0, "process and thread limit (0 disables the limit)")

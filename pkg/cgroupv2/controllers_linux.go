@@ -4,23 +4,31 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 // Limit is the configured upper bound on a resource in this cgroup.
-// Value is zero when Unlimited is true.
+// Unlimited represents "max" and takes precedence over Value.
 // Ancestor cgroups can impose stricter limits.
 type Limit struct {
 	Value     uint64
 	Unlimited bool
 }
 
+// SetMemoryLimit writes the memory limit in bytes while the group is open.
+func (g *Group) SetMemoryLimit(limit Limit) error {
+	return g.writeLimit(memoryMaxControl, limit)
+}
+
 // MemoryLimit reads the configured memory limit in bytes while the group is open.
 func (g *Group) MemoryLimit() (Limit, error) {
 	return g.readLimit(memoryMaxControl)
+}
+
+// SetTaskLimit writes the limit on processes and threads while the group is open.
+func (g *Group) SetTaskLimit(limit Limit) error {
+	return g.writeLimit(pidsMaxControl, limit)
 }
 
 // TaskLimit reads the configured limit on processes and threads while the group is open.
@@ -42,6 +50,13 @@ func (g *Group) MemoryPeak() (uint64, error) {
 // TasksCurrent reads the current number of processes and threads while the group is open.
 func (g *Group) TasksCurrent() (uint64, error) {
 	return g.readUsage("pids.current")
+}
+
+func (g *Group) writeLimit(name string, limit Limit) error {
+	if limit.Unlimited {
+		return g.writeControl(name, "max")
+	}
+	return g.writeControl(name, strconv.FormatUint(limit.Value, 10))
 }
 
 func (g *Group) readLimit(name string) (Limit, error) {
@@ -73,27 +88,10 @@ func parseControlValue(name, value string) (uint64, error) {
 }
 
 func (g *Group) readControl(name string) (string, error) {
-	conn, err := g.directory.SyscallConn()
+	file, err := g.openControl(name, os.O_RDONLY)
 	if err != nil {
 		return "", err
 	}
-	var fd int
-	var openErr error
-	// Keep the group descriptor valid while opening the control file relative to it.
-	if err := conn.Control(func(dirFD uintptr) {
-		fd, openErr = syscall.Openat(int(dirFD), name, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
-	}); err != nil {
-		return "", err
-	}
-	path := filepath.Join(g.directory.Name(), name)
-	if openErr != nil {
-		return "", &os.PathError{
-			Op:   "open",
-			Path: path,
-			Err:  openErr,
-		}
-	}
-	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
 	value, err := io.ReadAll(file)
 	return strings.TrimSpace(string(value)), err
