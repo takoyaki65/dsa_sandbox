@@ -90,12 +90,12 @@ func TestRunWithCgroup(t *testing.T) {
 			run:  testCgroupMembership,
 		},
 		{
-			name: "enforces the task limit",
-			run:  testCgroupTaskLimit,
+			name: "enforces pids.max",
+			run:  testCgroupPIDsMax,
 		},
 		{
-			name: "enforces the memory limit",
-			run:  testCgroupMemoryLimit,
+			name: "enforces memory.max",
+			run:  testCgroupMemoryMax,
 		},
 		{
 			name: "cleans up descendants after exit",
@@ -130,8 +130,8 @@ func TestRunWithCgroup(t *testing.T) {
 func testCgroupMembership(t *testing.T, parent string) {
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
-			Parent:   parent,
-			MaxTasks: 1,
+			Parent:  parent,
+			PIDsMax: 1,
 		},
 	}
 	cmd := exec.Command("cat", "/proc/self/cgroup")
@@ -147,11 +147,11 @@ func testCgroupMembership(t *testing.T, parent string) {
 	}
 }
 
-func testCgroupTaskLimit(t *testing.T, parent string) {
+func testCgroupPIDsMax(t *testing.T, parent string) {
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
-			Parent:   parent,
-			MaxTasks: 1,
+			Parent:  parent,
+			PIDsMax: 1,
 		},
 	}
 	cmd := exec.Command("xargs", "true")
@@ -164,20 +164,20 @@ func testCgroupTaskLimit(t *testing.T, parent string) {
 	if !errors.As(err, &exitErr) ||
 		!strings.Contains(stderr.String(), "Resource temporarily unavailable") {
 		t.Errorf(
-			"Run returned %v and stderr %q, want task limit to prevent starting another process",
+			"Run returned %v and stderr %q, want pids.max to prevent starting another process",
 			err,
 			stderr.String(),
 		)
 	}
 }
 
-func testCgroupMemoryLimit(t *testing.T, parent string) {
+func testCgroupMemoryMax(t *testing.T, parent string) {
 	disableCgroupSwap(t, parent)
 
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
-			Parent:      parent,
-			MemoryBytes: 16 << 20,
+			Parent:    parent,
+			MemoryMax: 16 << 20,
 		},
 	}
 	err := r.Run(exec.Command(os.Args[0], "allocate-memory"))
@@ -190,8 +190,8 @@ func testCgroupMemoryLimit(t *testing.T, parent string) {
 func testCgroupDescendantCleanup(t *testing.T, parent string) {
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
-			Parent:   parent,
-			MaxTasks: 32,
+			Parent:  parent,
+			PIDsMax: 32,
 		},
 	}
 	cmd := exec.Command(os.Args[0], "start-background-child")
@@ -203,8 +203,8 @@ func testCgroupDescendantCleanup(t *testing.T, parent string) {
 func testCgroupInheritedOutputPipe(t *testing.T, parent string) {
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
-			Parent:   parent,
-			MaxTasks: 32,
+			Parent:  parent,
+			PIDsMax: 32,
 		},
 	}
 	cmd := exec.Command(os.Args[0], "start-background-child")
@@ -224,8 +224,8 @@ func testCgroupInheritedOutputPipe(t *testing.T, parent string) {
 func testCgroupStartFailure(t *testing.T, parent string) {
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
-			Parent:   parent,
-			MaxTasks: 1,
+			Parent:  parent,
+			PIDsMax: 1,
 		},
 	}
 	path := filepath.Join(t.TempDir(), "missing-command")
@@ -244,9 +244,9 @@ func testCgroupSetupFailure(t *testing.T, parent string) {
 	}
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
-			Parent:      testParent,
-			MemoryBytes: 16 << 20,
-			MaxTasks:    1,
+			Parent:    testParent,
+			MemoryMax: 16 << 20,
+			PIDsMax:   1,
 		},
 	}
 	cmd := exec.Command("true")
@@ -265,8 +265,8 @@ func testCgroupSetupFailure(t *testing.T, parent string) {
 func testCgroupCommandSettings(t *testing.T, parent string) {
 	r := runner.Runner{
 		Cgroup: runner.CgroupConfig{
-			Parent:   parent,
-			MaxTasks: 1,
+			Parent:  parent,
+			PIDsMax: 1,
 		},
 	}
 	cmd := exec.Command("true")

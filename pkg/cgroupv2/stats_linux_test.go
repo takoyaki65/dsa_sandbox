@@ -14,11 +14,11 @@ func TestGroupReadsLimits(t *testing.T) {
 		"memory.max": "max\n",
 		"pids.max":   "0\n",
 	})
-	if limit, err := group.MemoryLimit(); err != nil || limit != (Limit{Unlimited: true}) {
-		t.Errorf("MemoryLimit = %+v, %v, want unlimited", limit, err)
+	if limit, err := group.MemoryMax(); err != nil || limit != (Limit{Unlimited: true}) {
+		t.Errorf("MemoryMax = %+v, %v, want unlimited", limit, err)
 	}
-	if limit, err := group.TaskLimit(); err != nil || limit != (Limit{}) {
-		t.Errorf("TaskLimit = %+v, %v, want a finite limit of zero", limit, err)
+	if limit, err := group.PIDsMax(); err != nil || limit != (Limit{}) {
+		t.Errorf("PIDsMax = %+v, %v, want a finite limit of zero", limit, err)
 	}
 }
 
@@ -34,15 +34,15 @@ func TestGroupReadsUsage(t *testing.T) {
 	if peak, err := group.MemoryPeak(); err != nil || peak != 8192 {
 		t.Errorf("MemoryPeak = %d, %v, want 8192", peak, err)
 	}
-	if tasks, err := group.TasksCurrent(); err != nil || tasks != 3 {
-		t.Errorf("TasksCurrent = %d, %v, want 3", tasks, err)
+	if pids, err := group.PIDsCurrent(); err != nil || pids != 3 {
+		t.Errorf("PIDsCurrent = %d, %v, want 3", pids, err)
 	}
 	path := filepath.Join(group.directory.Name(), "pids.current")
 	if err := os.WriteFile(path, []byte("0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if tasks, err := group.TasksCurrent(); err != nil || tasks != 0 {
-		t.Errorf("TasksCurrent after the update = %d, %v, want 0", tasks, err)
+	if pids, err := group.PIDsCurrent(); err != nil || pids != 0 {
+		t.Errorf("PIDsCurrent after the update = %d, %v, want 0", pids, err)
 	}
 }
 
@@ -54,8 +54,8 @@ func TestGroupReadErrors(t *testing.T) {
 	if _, err := group.MemoryPeak(); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("MemoryPeak returned %v, want a missing control file error", err)
 	}
-	if _, err := group.TaskLimit(); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("TaskLimit returned %v, want a missing control file error", err)
+	if _, err := group.PIDsMax(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("PIDsMax returned %v, want a missing control file error", err)
 	}
 }
 

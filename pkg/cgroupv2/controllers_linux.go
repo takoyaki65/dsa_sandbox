@@ -16,23 +16,24 @@ type Limit struct {
 	Unlimited bool
 }
 
-// SetMemoryLimit writes the memory limit in bytes while the group is open.
-func (g *Group) SetMemoryLimit(limit Limit) error {
+// SetMemoryMax writes the hard memory limit in bytes to memory.max.
+func (g *Group) SetMemoryMax(limit Limit) error {
 	return g.writeLimit(memoryMaxControl, limit)
 }
 
-// MemoryLimit reads the configured memory limit in bytes while the group is open.
-func (g *Group) MemoryLimit() (Limit, error) {
+// MemoryMax reads the configured hard memory limit in bytes from memory.max.
+func (g *Group) MemoryMax() (Limit, error) {
 	return g.readLimit(memoryMaxControl)
 }
 
-// SetTaskLimit writes the limit on processes and threads while the group is open.
-func (g *Group) SetTaskLimit(limit Limit) error {
+// SetPIDsMax writes the limit on the number of threads to pids.max.
+// The pids controller counts each thread, including a process's main thread.
+func (g *Group) SetPIDsMax(limit Limit) error {
 	return g.writeLimit(pidsMaxControl, limit)
 }
 
-// TaskLimit reads the configured limit on processes and threads while the group is open.
-func (g *Group) TaskLimit() (Limit, error) {
+// PIDsMax reads the configured thread limit from pids.max.
+func (g *Group) PIDsMax() (Limit, error) {
 	return g.readLimit(pidsMaxControl)
 }
 
@@ -47,8 +48,8 @@ func (g *Group) MemoryPeak() (uint64, error) {
 	return g.readUsage("memory.peak")
 }
 
-// TasksCurrent reads the current number of processes and threads while the group is open.
-func (g *Group) TasksCurrent() (uint64, error) {
+// PIDsCurrent reads the number of threads in the group and its descendants from pids.current.
+func (g *Group) PIDsCurrent() (uint64, error) {
 	return g.readUsage("pids.current")
 }
 

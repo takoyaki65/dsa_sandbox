@@ -14,8 +14,8 @@ import (
 func main() {
 	var config runner.CgroupConfig
 	flag.StringVar(&config.Parent, "cgroup", "/sys/fs/cgroup", "parent cgroup for limited commands")
-	flag.Int64Var(&config.MemoryBytes, "memory", 0, "memory limit in bytes (0 disables the limit)")
-	flag.IntVar(&config.MaxTasks, "pids", 0, "process and thread limit (0 disables the limit)")
+	flag.Int64Var(&config.MemoryMax, "memory", 0, "memory limit in bytes (0 disables the limit)")
+	flag.IntVar(&config.PIDsMax, "pids", 0, "process and thread limit (0 disables the limit)")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: exec [options] <command> [args...]")
 		flag.PrintDefaults()
