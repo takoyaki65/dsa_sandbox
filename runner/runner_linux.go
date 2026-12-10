@@ -13,9 +13,11 @@ import (
 // CgroupConfig configures the cgroup for a command. Zero limits are disabled.
 type CgroupConfig struct {
 	// Parent must be writable and have the requested controllers enabled for its children.
-	Parent      string
-	MemoryBytes int64
-	MaxTasks    int // Counts processes and threads.
+	Parent string
+	// MemoryMax sets memory.max in bytes.
+	MemoryMax int64
+	// PIDsMax sets pids.max, which counts all threads including each process's main thread.
+	PIDsMax int
 }
 
 // Runner starts commands with cgroup v2 limits.
@@ -29,10 +31,10 @@ type Runner struct {
 // return exec.ErrWaitDelay.
 func (r Runner) Run(cmd *exec.Cmd) (runErr error) {
 	config := r.Cgroup
-	if config.MemoryBytes < 0 || config.MaxTasks < 0 {
+	if config.MemoryMax < 0 || config.PIDsMax < 0 {
 		return errors.New("resource limits must be non-negative")
 	}
-	if config.MemoryBytes == 0 && config.MaxTasks == 0 {
+	if config.MemoryMax == 0 && config.PIDsMax == 0 {
 		return cmd.Run()
 	}
 	group, err := cgroupv2.Create(config.Parent)
@@ -44,15 +46,13 @@ func (r Runner) Run(cmd *exec.Cmd) (runErr error) {
 			runErr = errors.Join(runErr, fmt.Errorf("clean up cgroup: %w", err))
 		}
 	}()
-	if config.MemoryBytes > 0 {
-		if err := group.SetMemoryLimit(
-			cgroupv2.Limit{Value: uint64(config.MemoryBytes)},
-		); err != nil {
+	if config.MemoryMax > 0 {
+		if err := group.SetMemoryMax(cgroupv2.Limit{Value: uint64(config.MemoryMax)}); err != nil {
 			return err
 		}
 	}
-	if config.MaxTasks > 0 {
-		if err := group.SetTaskLimit(cgroupv2.Limit{Value: uint64(config.MaxTasks)}); err != nil {
+	if config.PIDsMax > 0 {
+		if err := group.SetPIDsMax(cgroupv2.Limit{Value: uint64(config.PIDsMax)}); err != nil {
 			return err
 		}
 	}

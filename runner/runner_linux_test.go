@@ -13,16 +13,16 @@ func TestRunRejectsInvalidLimitsBeforeStarting(t *testing.T) {
 		config runner.CgroupConfig
 	}{
 		{
-			name:   "negative memory limit",
-			config: runner.CgroupConfig{MemoryBytes: -1},
+			name:   "negative memory.max",
+			config: runner.CgroupConfig{MemoryMax: -1},
 		},
 		{
-			name:   "negative task limit",
-			config: runner.CgroupConfig{MaxTasks: -1},
+			name:   "negative pids.max",
+			config: runner.CgroupConfig{PIDsMax: -1},
 		},
 		{
 			name:   "missing parent cgroup",
-			config: runner.CgroupConfig{MemoryBytes: 1},
+			config: runner.CgroupConfig{MemoryMax: 1},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

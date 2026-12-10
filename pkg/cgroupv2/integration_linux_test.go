@@ -15,8 +15,8 @@ import (
 )
 
 func TestGroupLimits(t *testing.T) {
-	const memoryBytes = 16 << 20
-	const maxTasks = 1
+	const memoryMax = 16 << 20
+	const pidsMax = 1
 	group, err := cgroupv2.Create(cgroupParent(t))
 	if errors.Is(err, syscall.EROFS) || errors.Is(err, fs.ErrPermission) {
 		cgroupUnavailable(t, "%v", err)
@@ -38,15 +38,15 @@ func TestGroupLimits(t *testing.T) {
 	}{
 		{
 			control: "memory.max",
-			set:     group.SetMemoryLimit,
-			read:    group.MemoryLimit,
-			want:    memoryBytes,
+			set:     group.SetMemoryMax,
+			read:    group.MemoryMax,
+			want:    memoryMax,
 		},
 		{
 			control: "pids.max",
-			set:     group.SetTaskLimit,
-			read:    group.TaskLimit,
-			want:    maxTasks,
+			set:     group.SetPIDsMax,
+			read:    group.PIDsMax,
+			want:    pidsMax,
 		},
 	} {
 		t.Run(test.control, func(t *testing.T) {
